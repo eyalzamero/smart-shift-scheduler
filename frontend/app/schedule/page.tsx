@@ -3,9 +3,24 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import Link from 'next/link';
 import { ArrowLeft, Printer, Calendar } from 'lucide-react';
+import { API_BASE_URL } from '@/lib/api';
 
 const SHIFTS = ['morning', 'evening', 'night'];
 const DAYS_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+type RoleRecord = {
+    id: number;
+    name: string;
+};
+
+type ScheduleSlot = {
+    id: number;
+    date: string;
+    shift: string;
+    role: string;
+    assigned_user: string | null;
+    secondary_user: string | null;
+};
 
 // Dynamic styling for roles (Matches Manager Page)
 const ROLE_PALETTE = [
@@ -17,7 +32,7 @@ const ROLE_PALETTE = [
 ];
 
 export default function ScheduleViewPage() {
-  const [schedule, setSchedule] = useState<any[]>([]);
+  const [schedule, setSchedule] = useState<ScheduleSlot[]>([]);
   const [systemRoles, setSystemRoles] = useState<string[]>([]);
   const [weekDates, setWeekDates] = useState<Date[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,11 +70,11 @@ export default function ScheduleViewPage() {
   const fetchData = async () => {
     try {
         const [rolesRes, scheduleRes] = await Promise.all([
-            axios.get('http://127.0.0.1:8000/roles/'),
-            axios.get('http://127.0.0.1:8000/published-schedule/')
+            axios.get(`${API_BASE_URL}/roles/`),
+            axios.get(`${API_BASE_URL}/published-schedule/`)
         ]);
         
-        setSystemRoles(rolesRes.data.map((r: any) => r.name));
+        setSystemRoles((rolesRes.data as RoleRecord[]).map((r) => r.name));
         setSchedule(scheduleRes.data);
     } catch (e) { 
         console.error("Error fetching data:", e); 

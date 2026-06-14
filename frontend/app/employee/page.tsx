@@ -3,13 +3,20 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import Link from 'next/link';
 import { ArrowLeft, Check, X, LogIn, LogOut } from 'lucide-react';
+import { API_BASE_URL } from '@/lib/api';
 
 const SHIFTS = ['morning', 'evening', 'night'];
 const DAYS_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+type EmployeeUser = {
+  id: number;
+  name: string;
+  role: string;
+};
+
 export default function EmployeePage() {
   const [tzInput, setTzInput] = useState('');
-  const [currentUser, setCurrentUser] = useState<any>(null);
+  const [currentUser, setCurrentUser] = useState<EmployeeUser | null>(null);
 
   const [unavailable, setUnavailable] = useState<Set<string>>(new Set());
   const [dates, setDates] = useState<Date[]>([]);
@@ -28,7 +35,7 @@ export default function EmployeePage() {
 
   const handleLogin = async () => {
     try {
-        const res = await axios.post('http://127.0.0.1:8000/login/', { tz: tzInput });
+        const res = await axios.post(`${API_BASE_URL}/login/`, { tz: tzInput });
         setCurrentUser(res.data);
     } catch (e) {
         alert('ID not found in the system. Please contact your manager.');
@@ -47,7 +54,7 @@ export default function EmployeePage() {
           const isBusy = unavailable.has(key);
           
           promises.push(
-            axios.post('http://127.0.0.1:8000/availability/', {
+            axios.post(`${API_BASE_URL}/availability/`, {
               user_id: currentUser.id,
               date: dateStr,
               shift_type: shift,

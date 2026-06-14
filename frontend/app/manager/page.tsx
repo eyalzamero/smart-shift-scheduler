@@ -3,9 +3,38 @@ import { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
 import Link from 'next/link';
 import { ArrowRight, Zap, UserPlus, Lock, BarChart3, Eye, X, User, CheckCircle2, Split, Send, AlertTriangle, Users, Trash2, Save, Edit2, Briefcase, Plus } from 'lucide-react';
+import { API_BASE_URL } from '@/lib/api';
 
 const SHIFTS = ['morning', 'evening', 'night'];
 const DAYS_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DEFAULT_MAX_WEEKLY_SHIFTS = 7;
+
+type RoleRecord = {
+    id: number;
+    name: string;
+};
+
+type UserRecord = {
+    id: number;
+    name: string;
+    tz: string;
+    role: string;
+};
+
+type ScheduleSlot = {
+    id: number;
+    date: string;
+    shift: string;
+    role: string;
+    assigned_user: string | null;
+    assigned_user_id: number | null;
+    secondary_user: string | null;
+    secondary_user_id: number | null;
+};
+
+type AvailabilityMatrixRow = UserRecord & {
+    unavailable_slots: string[];
+};
 
 // Dynamic styling for roles
 const ROLE_PALETTE = [
@@ -16,6 +45,8 @@ const ROLE_PALETTE = [
     { bg: 'bg-amber-100', text: 'text-amber-900', border: 'border-amber-200', iconBg: 'bg-amber-200', ring: 'ring-amber-300' }
 ];
 
+type RoleStyle = (typeof ROLE_PALETTE)[number];
+
 export default function ManagerPage() {
   // --- State Management ---
   const [isAdmin, setIsAdmin] = useState(false);
@@ -23,7 +54,7 @@ export default function ManagerPage() {
 
   // Dynamic Roles State
   const [systemRoles, setSystemRoles] = useState<string[]>([]);
-  const [systemRolesFull, setSystemRolesFull] = useState<any[]>([]); // To hold ID and Name for deletion
+  const [systemRolesFull, setSystemRolesFull] = useState<RoleRecord[]>([]); // To hold ID and Name for deletion
   const [newRoleInput, setNewRoleInput] = useState('');
 
   // User Creation State
@@ -31,8 +62,8 @@ export default function ManagerPage() {
   const [newTZ, setNewTZ] = useState('');
   const [newRoles, setNewRoles] = useState<string[]>([]); 
 
-  const [schedule, setSchedule] = useState<any[]>([]);
-  const [allUsers, setAllUsers] = useState<any[]>([]); 
+  const [schedule, setSchedule] = useState<ScheduleSlot[]>([]);
+  const [allUsers, setAllUsers] = useState<UserRecord[]>([]); 
   const [loading, setLoading] = useState(false);
   const [weekDates, setWeekDates] = useState<Date[]>([]);
   
@@ -40,8 +71,8 @@ export default function ManagerPage() {
   const [showSubmissions, setShowSubmissions] = useState(false);
   const [showUserManagement, setShowUserManagement] = useState(false);
   const [showRoleManagement, setShowRoleManagement] = useState(false); // NEW MODAL
-  const [submissionsMatrix, setSubmissionsMatrix] = useState<any[]>([]);
-  const [editingSlot, setEditingSlot] = useState<any | null>(null); 
+  const [submissionsMatrix, setSubmissionsMatrix] = useState<AvailabilityMatrixRow[]>([]);
+  const [editingSlot, setEditingSlot] = useState<ScheduleSlot | null>(null); 
 
   // --- Notifications ---
   const [notification, setNotification] = useState<{type: 'success' | 'error', message: string} | null>(null);
@@ -122,9 +153,9 @@ export default function ManagerPage() {
   // --- ROLES LOGIC ---
   const fetchRoles = async () => {
       try {
-          const res = await axios.get('http://127.0.0.1:8000/roles/');
+          const res = await axios.get(`${API_BASE_URL}/roles/`);
           setSystemRolesFull(res.data);
-          const roles = res.data.map((r: any) => r.name);
+          const roles = (res.data as RoleRecord[]).map((r) => r.name);
           setSystemRoles(roles);
           if (roles.length > 0 && newRoles.length === 0) {
               setNewRoles([roles[0]]);
@@ -136,7 +167,7 @@ export default function ManagerPage() {
       if (!newRoleInput.trim()) return;
       try {
           const formattedName = newRoleInput.trim().toLowerCase().replace(/ /g, '_');
-          await axios.post('http://127.0.0.1:8000/roles/', { name: formattedName });
+          await axios.post(`${API_BASE_URL}/roles/`, { name: formattedName });
           setNotification({ type: 'success', message: `Role "${formatRoleLabel(formattedName)}" created!` });
           setNewRoleInput('');
           fetchRoles();
@@ -150,7 +181,7 @@ export default function ManagerPage() {
           message: `Are you sure you want to delete the role "${formatRoleLabel(roleName)}"? This might affect employees assigned to it.`,
           onConfirm: async () => {
               try {
-                  await axios.delete(`http://127.0.0.1:8000/roles/${roleId}`);
+                  await axios.delete(`${API_BASE_URL}/roles/${roleId}`);
                   setNotification({ type: 'success', message: 'Role deleted successfully.' });
                   fetchRoles();
                   setConfirmation(null);
@@ -161,7 +192,7 @@ export default function ManagerPage() {
 
   const fetchAllUsers = async () => {
       try {
-          const res = await axios.get('http://127.0.0.1:8000/users/');
+          const res = await axios.get(`${API_BASE_URL}/users/`);
           setAllUsers(res.data);
       } catch (e) { console.error("Error fetching users", e); }
   }
@@ -181,7 +212,7 @@ export default function ManagerPage() {
     }
     try {
       const roleString = newRoles.join(',');
-      await axios.post('http://127.0.0.1:8000/users/', { name: newName, tz: newTZ, role: roleString });
+      await axios.post(`${API_BASE_URL}/users/`, { name: newName, tz: newTZ, role: roleString });
       setNotification({ type: 'success', message: `Employee ${newName} created successfully!` });
       setNewName(''); setNewTZ(''); 
       if (systemRoles.length > 0) setNewRoles([systemRoles[0]]);
@@ -192,7 +223,7 @@ export default function ManagerPage() {
   const handleUpdateUser = async (id: number, name: string, roles: string[]) => {
       try {
           const roleString = roles.join(',');
-          await axios.put(`http://127.0.0.1:8000/users/${id}`, { name, role: roleString });
+          await axios.put(`${API_BASE_URL}/users/${id}`, { name, role: roleString });
           setNotification({ type: 'success', message: 'Employee updated!' });
           fetchAllUsers();
       } catch (e) { setNotification({ type: 'error', message: 'Error updating employee.' }); }
@@ -203,7 +234,7 @@ export default function ManagerPage() {
           message: `Are you sure you want to delete ${name}? This will remove them from the current schedule.`,
           onConfirm: async () => {
               try {
-                  await axios.delete(`http://127.0.0.1:8000/users/${id}`);
+                  await axios.delete(`${API_BASE_URL}/users/${id}`);
                   setNotification({ type: 'success', message: 'Employee deleted successfully.' });
                   fetchAllUsers();
                   refreshSchedule(); 
@@ -215,7 +246,7 @@ export default function ManagerPage() {
 
   const refreshSchedule = async () => {
     try {
-        const res = await axios.get('http://127.0.0.1:8000/schedule/');
+        const res = await axios.get(`${API_BASE_URL}/schedule/`);
         setSchedule(res.data);
     } catch (e) { console.error(e); }
   };
@@ -228,7 +259,7 @@ export default function ManagerPage() {
             try {
               const sunday = getSundayOfCurrentWeek();
               const startDateStr = sunday.toISOString().split('T')[0];
-              await axios.post('http://127.0.0.1:8000/generate-schedule/', { start_date: startDateStr });
+              await axios.post(`${API_BASE_URL}/generate-schedule/`, { start_date: startDateStr });
               await refreshSchedule();
               setNotification({ type: 'success', message: 'New schedule generated successfully!' });
             } catch (e) { setNotification({ type: 'error', message: 'Error generating schedule. Check roles and constraints.' }); } 
@@ -245,7 +276,7 @@ export default function ManagerPage() {
           message: "Are you sure you want to publish? Employees will see the changes immediately.",
           onConfirm: async () => {
               try {
-                  await axios.post('http://127.0.0.1:8000/publish-schedule/');
+                  await axios.post(`${API_BASE_URL}/publish-schedule/`);
                   setNotification({ type: 'success', message: 'Schedule published successfully! 🚀' });
               } catch (e) { setNotification({ type: 'error', message: 'Error publishing schedule.' }); }
               setConfirmation(null);
@@ -253,22 +284,22 @@ export default function ManagerPage() {
       });
   };
 
-  const handleSlotClick = (slot: any) => {
+  const handleSlotClick = (slot: ScheduleSlot) => {
       setEditingSlot(slot);
   };
 
   const selectUserForSlot = async (userId: number, secondaryUserId: number | null = null) => {
       if (!editingSlot) return;
       try {
-        const params: any = { user_id: userId };
+        const params: { user_id: number; secondary_user_id?: number } = { user_id: userId };
         if (secondaryUserId) params.secondary_user_id = secondaryUserId;
 
-        await axios.put(`http://127.0.0.1:8000/schedule/${editingSlot.id}`, null, { params });
+        await axios.put(`${API_BASE_URL}/schedule/${editingSlot.id}`, null, { params });
         setEditingSlot(null); 
         refreshSchedule();
         setNotification({ type: 'success', message: 'Shift updated successfully.' });
-      } catch (e: any) { 
-          const errorMsg = e.response?.data?.detail || 'Update error';
+      } catch (e: unknown) { 
+          const errorMsg = axios.isAxiosError<{ detail?: string }>(e) ? e.response?.data?.detail || 'Update error' : 'Update error';
           setNotification({ type: 'error', message: errorMsg });
       }
   };
@@ -277,7 +308,7 @@ export default function ManagerPage() {
     try {
         const sunday = getSundayOfCurrentWeek();
         const startDateStr = sunday.toISOString().split('T')[0];
-        const res = await axios.get(`http://127.0.0.1:8000/availability-matrix/?start_date=${startDateStr}`);
+        const res = await axios.get(`${API_BASE_URL}/availability-matrix/?start_date=${startDateStr}`);
         setSubmissionsMatrix(res.data);
         setShowSubmissions(true);
     } catch(e) { setNotification({ type: 'error', message: 'Error loading submissions data.' }); }
@@ -391,7 +422,7 @@ export default function ManagerPage() {
                           {systemRolesFull.length === 0 ? (
                               <p className="text-center text-gray-500 italic py-4">No roles exist yet.</p>
                           ) : (
-                              systemRolesFull.map((role: any) => {
+                              systemRolesFull.map((role) => {
                                   const style = getRoleStyle(role.name);
                                   return (
                                       <div key={role.id} className="flex justify-between items-center p-3 rounded-xl border bg-gray-50 hover:bg-white transition-colors">
@@ -816,7 +847,7 @@ export default function ManagerPage() {
 
                                         <td className="px-4 py-3 font-bold text-gray-800">{summaryItem.count}</td>
                                         <td className="px-4 py-3">
-                                            {summaryItem.count > 6 ? <span className="text-red-600 font-bold">Overload!</span> : 
+                                            {summaryItem.count > DEFAULT_MAX_WEEKLY_SHIFTS ? <span className="text-red-600 font-bold">Overload!</span> : 
                                              summaryItem.count < 3 ? <span className="text-amber-600 font-medium">Low</span> : 
                                              <span className="text-emerald-600 font-medium">Optimal</span>}
                                         </td>
@@ -858,7 +889,16 @@ export default function ManagerPage() {
 }
 
 // --- User Row Component ---
-function UserRow({ user, systemRoles, onUpdate, onDelete, formatRoleLabel, getRoleStyle }: any) {
+type UserRowProps = {
+    user: UserRecord;
+    systemRoles: string[];
+    onUpdate: (id: number, name: string, roles: string[]) => void;
+    onDelete: (id: number, name: string) => void;
+    formatRoleLabel: (role: string) => string;
+    getRoleStyle: (roleName: string) => RoleStyle;
+};
+
+function UserRow({ user, systemRoles, onUpdate, onDelete, formatRoleLabel, getRoleStyle }: UserRowProps) {
     const [isEditing, setIsEditing] = useState(false);
     const [name, setName] = useState(user.name);
     const [roles, setRoles] = useState<string[]>(user.role ? user.role.split(',') : []);

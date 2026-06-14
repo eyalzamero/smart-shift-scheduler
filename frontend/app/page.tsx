@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Calendar, Users, ShieldCheck, ArrowRight } from 'lucide-react';
 
 export default function Home() {
@@ -56,7 +57,15 @@ export default function Home() {
   );
 }
 
-function MainLink({ href, title, subtitle, icon, color }: any) {
+type MainLinkProps = {
+  href: string;
+  title: string;
+  subtitle: string;
+  icon: ReactNode;
+  color: string;
+};
+
+function MainLink({ href, title, subtitle, icon, color }: MainLinkProps) {
   return (
     <Link
       href={href}

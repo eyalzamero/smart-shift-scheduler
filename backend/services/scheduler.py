@@ -1,8 +1,17 @@
+import os
 from datetime import date, timedelta
 from sqlalchemy.orm import Session
 from ortools.sat.python import cp_model  # type: ignore
 from fastapi import HTTPException
 from models import Role, User, Availability, Schedule
+
+DEFAULT_MAX_WEEKLY_SHIFTS = 7
+
+def get_max_weekly_shifts():
+    try:
+        return max(1, int(os.getenv("MAX_WEEKLY_SHIFTS", DEFAULT_MAX_WEEKLY_SHIFTS)))
+    except ValueError:
+        return DEFAULT_MAX_WEEKLY_SHIFTS
 
 def generate_weekly_schedule(db: Session, start_date: date):
     # getting all roles to know which roles we need to schedule for
@@ -27,10 +36,13 @@ def generate_weekly_schedule(db: Session, start_date: date):
 
     shifts_list = ["morning", "evening", "night"]
     num_days = 7
+    total_required_assignments = num_days * len(shifts_list) * len(roles_list)
+    max_weekly_shifts = get_max_weekly_shifts()
     
     model = cp_model.CpModel()
     shifts = {}
     slots_filled = []
+    feasible_slots_by_user = {}
 
     user_ids = [u.id for u in all_users]
     
@@ -38,6 +50,7 @@ def generate_weekly_schedule(db: Session, start_date: date):
     #If the user doesn't have the role or is blocked for that slot.
     for u in all_users:
         u_roles = [r.strip() for r in (u.role or "").split(',')]
+        feasible_slots_by_user[u.id] = 0
         
         for d in range(num_days):
             current_date = start_date + timedelta(days=d)
@@ -48,6 +61,7 @@ def generate_weekly_schedule(db: Session, start_date: date):
                 for r_idx, role_name in enumerate(roles_list):
                     if role_name in u_roles and not is_blocked:
                         shifts[(u.id, d, s_idx, r_idx)] = model.NewBoolVar(f'u{u.id}_d{d}_s{s_idx}_r{r_idx}')
+                        feasible_slots_by_user[u.id] += 1
                     else:
                         shifts[(u.id, d, s_idx, r_idx)] = model.NewConstant(0)
 
@@ -84,8 +98,71 @@ def generate_weekly_schedule(db: Session, start_date: date):
             is_morning_d_plus_1 = sum(shifts[(uid, d+1, 0, r)] for r in range(len(roles_list)))
             model.Add(is_night_d + is_morning_d_plus_1 <= 1)
 
-    # maximize total filled slots
-    model.Maximize(sum(slots_filled))
+    # Fairness model: fill as many slots as possible first, then balance workload.
+    eligible_user_ids = [uid for uid in user_ids if feasible_slots_by_user.get(uid, 0) > 0]
+    workload_vars = []
+    overload_vars = []
+    fairness_deviation_vars = []
+
+    if eligible_user_ids:
+        target_min = total_required_assignments // len(eligible_user_ids)
+        target_max = (total_required_assignments + len(eligible_user_ids) - 1) // len(eligible_user_ids)
+
+        for uid in eligible_user_ids:
+            workload = model.NewIntVar(0, total_required_assignments, f'workload_u{uid}')
+            model.Add(workload == sum(
+                shifts[(uid, d, s_idx, r_idx)]
+                for d in range(num_days)
+                for s_idx in range(len(shifts_list))
+                for r_idx in range(len(roles_list))
+            ))
+            workload_vars.append(workload)
+
+            over_capacity = model.NewIntVar(
+                -max_weekly_shifts,
+                total_required_assignments,
+                f'over_capacity_u{uid}'
+            )
+            model.Add(over_capacity == workload - max_weekly_shifts)
+            overload = model.NewIntVar(0, total_required_assignments, f'overload_u{uid}')
+            model.AddMaxEquality(overload, [over_capacity, 0])
+            overload_vars.append(overload)
+
+            below_target = model.NewIntVar(
+                -total_required_assignments,
+                target_min,
+                f'below_target_u{uid}'
+            )
+            model.Add(below_target == target_min - workload)
+            under_target = model.NewIntVar(0, total_required_assignments, f'under_target_u{uid}')
+            model.AddMaxEquality(under_target, [below_target, 0])
+
+            above_target = model.NewIntVar(
+                -target_max,
+                total_required_assignments,
+                f'above_target_u{uid}'
+            )
+            model.Add(above_target == workload - target_max)
+            over_target = model.NewIntVar(0, total_required_assignments, f'over_target_u{uid}')
+            model.AddMaxEquality(over_target, [above_target, 0])
+            fairness_deviation_vars.extend([under_target, over_target])
+
+        max_load = model.NewIntVar(0, total_required_assignments, 'max_weekly_load')
+        min_load = model.NewIntVar(0, total_required_assignments, 'min_weekly_load')
+        model.AddMaxEquality(max_load, workload_vars)
+        model.AddMinEquality(min_load, workload_vars)
+        workload_range = model.NewIntVar(0, total_required_assignments, 'workload_range')
+        model.Add(workload_range == max_load - min_load)
+
+        model.Maximize(
+            100000 * sum(slots_filled)
+            - 1000 * sum(overload_vars)
+            - 100 * workload_range
+            - 10 * sum(fairness_deviation_vars)
+        )
+    else:
+        # No eligible workers: keep the model feasible and return empty assignments.
+        model.Maximize(sum(slots_filled))
 
     solver = cp_model.CpSolver()
     status = solver.Solve(model)

@@ -3,12 +3,24 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import Link from 'next/link';
 import { ArrowLeft, Save, User, Calendar, CheckCircle2, XCircle } from 'lucide-react';
+import { API_BASE_URL } from '@/lib/api';
 
 const SHIFTS = ['morning', 'evening', 'night'];
 const DAYS_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+type UserRecord = {
+  id: number;
+  name: string;
+  role: string;
+};
+
+type AvailabilityMatrixRow = UserRecord & {
+  tz: string;
+  unavailable_slots: string[];
+};
+
 export default function ManualConstraintsPage() {
-  const [users, setUsers] = useState<any[]>([]);
+  const [users, setUsers] = useState<UserRecord[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<string>('');
   const [constraints, setConstraints] = useState<string[]>([]); // Array of "date|shift"
   const [weekDates, setWeekDates] = useState<Date[]>([]);
@@ -43,7 +55,7 @@ export default function ManualConstraintsPage() {
   // Fetch all users
   const fetchUsers = async () => {
       try {
-          const res = await axios.get('http://127.0.0.1:8000/users/');
+          const res = await axios.get(`${API_BASE_URL}/users/`);
           setUsers(res.data);
       } catch (e) { console.error(e); }
   };
@@ -63,9 +75,9 @@ export default function ManualConstraintsPage() {
           const sunday = weekDates[0];
           const startDateStr = sunday.toISOString().split('T')[0];
           
-          const res = await axios.get(`http://127.0.0.1:8000/availability-matrix/?start_date=${startDateStr}`);
+          const res = await axios.get(`${API_BASE_URL}/availability-matrix/?start_date=${startDateStr}`);
           
-          const userData = res.data.find((u: any) => u.id === parseInt(selectedUserId));
+          const userData = (res.data as AvailabilityMatrixRow[]).find((u) => u.id === parseInt(selectedUserId));
           if (userData) {
               setConstraints(userData.unavailable_slots);
           } else {
@@ -93,7 +105,7 @@ export default function ManualConstraintsPage() {
       setSaving(true);
       try {
           // Send to backend
-          await axios.post('http://127.0.0.1:8000/availability/', {
+          await axios.post(`${API_BASE_URL}/availability/`, {
               user_id: parseInt(selectedUserId),
               date: dateStr,
               shift_type: shift,
